@@ -42,6 +42,11 @@ function parseProfile(raw) {
   }
 }
 
+// Убирает суффикс @username из команды, если Telegram прислал /start@botname
+function normalizeCommand(text) {
+  return text.replace(/@[\w_]+$/, "");
+}
+
 function tgUrl(token, method) {
   return `https://api.telegram.org/bot${token}/${method}`;
 }
@@ -157,6 +162,7 @@ export default {
           const chatId = message.chat.id;
           const userId = message.from?.id;
           const text = message.text || "";
+          const cmd = normalizeCommand(text);
 
           // Rate limit: 15 сообщений в минуту на пользователя
           if (userId !== undefined) {
@@ -174,17 +180,17 @@ export default {
           }
 
           let reply;
-          if (text === "/start") {
+          if (cmd === "/start") {
             reply = cmdStart(profile);
-          } else if (text === "/help") {
+          } else if (cmd === "/help") {
             reply = cmdHelp();
-          } else if (text === "/about") {
+          } else if (cmd === "/about") {
             reply = buildReply.about(profile);
-          } else if (text === "/projects") {
+          } else if (cmd === "/projects") {
             reply = buildReply.projects(profile);
-          } else if (text === "/links") {
+          } else if (cmd === "/links") {
             reply = buildReply.links(profile);
-          } else if (text.startsWith("/")) {
+          } else if (cmd.startsWith("/")) {
             reply = "Неизвестная команда. Напиши /help для списка.";
           } else {
             reply = buildReply.short(profile);
