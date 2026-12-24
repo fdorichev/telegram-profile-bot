@@ -348,6 +348,28 @@ export default {
       try {
         const update = await request.json();
 
+        // --- разовая настройка: зарегистрировать меню команд ---
+        // POST {"setup_commands": true} — воркер вызовет setMyCommands
+        // своим токеном (токен нигде не светится)
+        if (update.setup_commands) {
+          const res = await fetch(tgUrl(BOT_TOKEN, "setMyCommands"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              commands: [
+                { command: "start", description: "Старт и меню" },
+                { command: "about", description: "Кто такой Фёдор" },
+                { command: "projects", description: "Проекты" },
+                { command: "links", description: "Ссылки" },
+                { command: "help", description: "Справка" },
+              ],
+            }),
+          });
+          const out = await res.text();
+          console.log("setMyCommands:", out);
+          return new Response(out, { status: res.ok ? 200 : 500 });
+        }
+
         // --- быстрые кнопки ---
         if (update.callback_query) {
           const cb = update.callback_query;
