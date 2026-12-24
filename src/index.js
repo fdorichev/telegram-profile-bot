@@ -46,8 +46,21 @@ function getEnv(env) {
   const BOT_TOKEN = env.BOT_TOKEN;
   const WEBHOOK_SECRET = env.WEBHOOK_SECRET || "";
   const PROFILE_JSON = env.PROFILE_JSON || "{}";
-  const CONTEXT_MD = env.CONTEXT_MD || "";
-  return { BOT_TOKEN, WEBHOOK_SECRET, PROFILE_JSON, CONTEXT_MD };
+  return { BOT_TOKEN, WEBHOOK_SECRET, PROFILE_JSON };
+}
+
+// Контекст бота лежит в KV (ключ "context"), т.к. секреты ограничены 5.1 КБ.
+// Читаем один раз на isolate и кешируем.
+let cachedContext = null;
+async function getContext(env) {
+  if (cachedContext !== null) return cachedContext;
+  try {
+    cachedContext = (await env.RATE_LIMIT_KV.get("context")) || "";
+  } catch (err) {
+    console.error("context kv error:", err);
+    cachedContext = "";
+  }
+  return cachedContext;
 }
 
 function parseProfile(raw) {
@@ -168,7 +181,7 @@ async function aiAnswer(AI, systemPrompt, userText) {
       }
       text = (text || "").trim();
       if (text) {
-        console.log("AI ok:", model, "len:", text.length);
+        console.log("AI ok:", model, "reply:", text.slice(0, 80));
         return text;
       }
       console.error("AI empty response:", model, JSON.stringify(result).slice(0, 200));
@@ -206,7 +219,7 @@ function cmdHelp() {
 // ---------- request handler ----------
 export default {
   async fetch(request, env, ctx) {
-    const { BOT_TOKEN, WEBHOOK_SECRET, PROFILE_JSON, CONTEXT_MD } = getEnv(env);
+    const { BOT_TOKEN, WEBHOOK_SECRET, PROFILE_JSON } = getEnv(env);
 
     if (!BOT_TOKEN) {
       return new Response("BOT_TOKEN not configured", { status: 500 });
@@ -276,7 +289,7 @@ export default {
             reply = "Неизвестная команда. Напиши /help для списка.";
           } else {
             // Свободный текст — ответ ИИ на основе контекста
-            const systemPrompt = buildSystemPrompt(CONTEXT_MD, profile);
+            const systemPrompt = buildSystemPrompt(await getContext(env), profile);
             const ai = await aiAnswer(env.AI, systemPrompt, text);
             if (ai) {
               await tgSend(BOT_TOKEN, chatId, ai, { parse_mode: "none" });
