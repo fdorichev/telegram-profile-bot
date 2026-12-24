@@ -6,3 +6,4 @@ node_modules/
 .env
 *.log
 profile.json
+context.md

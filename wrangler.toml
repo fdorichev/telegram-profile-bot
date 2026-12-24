@@ -6,5 +6,8 @@ compatibility_date = "2026-12-24"
 binding = "RATE_LIMIT_KV"
 id = "0cc6681a17a845c7ad6490e2532a8c20"
 
+[ai]
+binding = "AI"
+
 [observability]
 enabled = true
