@@ -2,8 +2,5 @@ name = "telegram-profile-bot"
 main = "src/index.js"
 compatibility_date = "2026-12-24"
 
-[vars]
-PROFILE_PATH = "profile.json"
-
 [observability]
 enabled = true
