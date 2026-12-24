@@ -50,17 +50,14 @@ function getEnv(env) {
 }
 
 // Контекст бота лежит в KV (ключ "context"), т.к. секреты ограничены 5.1 КБ.
-// Читаем один раз на isolate и кешируем.
-let cachedContext = null;
+// Читаем при каждом сообщении (без кеша), чтобы правки применялись сразу.
 async function getContext(env) {
-  if (cachedContext !== null) return cachedContext;
   try {
-    cachedContext = (await env.RATE_LIMIT_KV.get("context")) || "";
+    return (await env.RATE_LIMIT_KV.get("context")) || "";
   } catch (err) {
     console.error("context kv error:", err);
-    cachedContext = "";
+    return "";
   }
-  return cachedContext;
 }
 
 function parseProfile(raw) {
