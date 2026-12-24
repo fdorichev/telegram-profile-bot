@@ -1,7 +1,9 @@
 /**
  * telegram-profile-bot — Cloudflare Worker
  *
- * Личный бот @fdorichev_github_bot: отвечает в личке на основе profile.json.
+ * Личный бот @fdorichev_github_bot: отвечает в личке на основе профиля.
+ * Профиль задаётся через wrangler secret PROFILE_JSON (JSON-строка),
+ * чтобы приватные данные не попадали в репозиторий.
  * Поддерживает команды /start, /help, /about, /projects, /links и свободный текст.
  *
  * Деплой:
@@ -12,24 +14,34 @@
  *       -d '{"url":"https://<worker>.<subdomain>.workers.dev/webhook/<SECRET>","secret_token":"<SECRET>"}'
  */
 
-import { readProfile } from "./profile.js";
 import { buildReply } from "./reply.js";
 
-// ---------- env ----------
-const BOT_TOKEN = env.BOT_TOKEN;
-const WEBHOOK_SECRET = env.WEBHOOK_SECRET || "";
-const PROFILE_PATH = env.PROFILE_PATH || "profile.json";
-
-if (!BOT_TOKEN) {
-  throw new Error("BOT_TOKEN не задан. Добавьте его в wrangler secrets / .dev.vars");
-}
-
 // ---------- helpers ----------
-function tgUrl(method) {
-  return `https://api.telegram.org/bot${BOT_TOKEN}/${method}`;
+function getEnv(env) {
+  const BOT_TOKEN = env.BOT_TOKEN;
+  const WEBHOOK_SECRET = env.WEBHOOK_SECRET || "";
+  const PROFILE_JSON = env.PROFILE_JSON || "{}";
+  return { BOT_TOKEN, WEBHOOK_SECRET, PROFILE_JSON };
 }
 
-async function tgSend(chatId, text, opts = {}) {
+function parseProfile(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return {
+      name: "FeBoss",
+      about: "Информация пока не заполнена.",
+      projects: [],
+      links: {},
+    };
+  }
+}
+
+function tgUrl(token, method) {
+  return `https://api.telegram.org/bot${token}/${method}`;
+}
+
+async function tgSend(token, chatId, text, opts = {}) {
   const body = {
     chat_id: chatId,
     text: text,
@@ -37,7 +49,7 @@ async function tgSend(chatId, text, opts = {}) {
     disable_web_page_preview: opts.disable_web_page_preview !== false,
     ...(opts.reply_to_message_id ? { reply_to_message_id: opts.reply_to_message_id } : {}),
   };
-  const res = await fetch(tgUrl("sendMessage"), {
+  const res = await fetch(tgUrl(token, "sendMessage"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -48,8 +60,8 @@ async function tgSend(chatId, text, opts = {}) {
   return res.ok;
 }
 
-async function tgAnswerWebAppQuery(webAppQueryId, result) {
-  const res = await fetch(tgUrl("answerWebAppQuery"), {
+async function tgAnswerWebAppQuery(token, webAppQueryId, result) {
+  const res = await fetch(tgUrl(token, "answerWebAppQuery"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ web_app_query_id: webAppQueryId, result }),
@@ -84,6 +96,13 @@ function cmdHelp() {
 // ---------- request handler ----------
 export default {
   async fetch(request, env, ctx) {
+    const { BOT_TOKEN, WEBHOOK_SECRET, PROFILE_JSON } = getEnv(env);
+
+    if (!BOT_TOKEN) {
+      return new Response("BOT_TOKEN not configured", { status: 500 });
+    }
+
+    const profile = parseProfile(PROFILE_JSON);
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -105,14 +124,10 @@ export default {
       try {
         const update = await request.json();
 
-        // Поддержка обычных сообщений и веб-апп запросов
         if (update.message) {
           const { message } = update;
           const chatId = message.chat.id;
           const text = message.text || "";
-          const userId = message.from?.id;
-
-          const profile = await readProfile(env, PROFILE_PATH);
 
           let reply;
           if (text === "/start") {
@@ -128,24 +143,27 @@ export default {
           } else if (text.startsWith("/")) {
             reply = "Неизвестная команда. Напиши /help для списка.";
           } else {
-            // Свободный текст — краткий профиль
             reply = buildReply.short(profile);
           }
 
-          await tgSend(chatId, reply);
+          await tgSend(BOT_TOKEN, chatId, reply);
           return new Response("ok", { status: 200 });
         }
 
         if (update.web_app_query) {
-          await tgAnswerWebAppQuery(update.web_app_query.id, {
-            type: "article",
-            id: "profile",
-            title: "Профиль",
-            input_message_content: {
-              message_text: buildReply.short(await readProfile(env, PROFILE_PATH)),
-              parse_mode: "Markdown",
-            },
-          });
+          await tgAnswerWebAppQuery(
+            BOT_TOKEN,
+            update.web_app_query.id,
+            {
+              type: "article",
+              id: "profile",
+              title: "Профиль",
+              input_message_content: {
+                message_text: buildReply.short(profile),
+                parse_mode: "Markdown",
+              },
+            }
+          );
           return new Response("ok", { status: 200 });
         }
 
