@@ -2,5 +2,9 @@ name = "telegram-profile-bot"
 main = "src/index.js"
 compatibility_date = "2026-12-24"
 
+[[kv_namespaces]]
+binding = "RATE_LIMIT_KV"
+id = "0cc6681a17a845c7ad6490e2532a8c20"
+
 [observability]
 enabled = true

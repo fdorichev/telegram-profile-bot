@@ -5,6 +5,7 @@
  * Профиль задаётся через wrangler secret PROFILE_JSON (JSON-строка),
  * чтобы приватные данные не попадали в репозиторий.
  * Поддерживает команды /start, /help, /about, /projects, /links и свободный текст.
+ * Rate limit: 15 сообщений в минуту на пользователя через Cloudflare KV.
  *
  * Деплой:
  *   wrangler deploy
@@ -15,6 +16,10 @@
  */
 
 import { buildReply } from "./reply.js";
+
+// ---------- константы ----------
+const RATE_LIMIT_MAX = 15;      // сообщений в минуту
+const MSG_MAX_LEN = 1000;       // макс. длина текста сообщения
 
 // ---------- helpers ----------
 function getEnv(env) {
@@ -69,7 +74,30 @@ async function tgAnswerWebAppQuery(token, webAppQueryId, result) {
   return res.ok;
 }
 
-// ---------- commands ----------
+// ---------- rate limiting через Cloudflare KV ----------
+// Ключ: rate:{userId}:{minuteBucket}, TTL 60 сек
+async function checkRateLimit(kv, userId) {
+  if (!kv) return true; // если KV не подключён — не блокируем
+  const minuteBucket = Math.floor(Date.now() / 60000);
+  const key = `rate:${userId}:${minuteBucket}`;
+
+  try {
+    const current = await kv.get(key);
+    const count = current ? parseInt(current, 10) : 0;
+
+    if (count >= RATE_LIMIT_MAX) {
+      return false;
+    }
+
+    await kv.put(key, String(count + 1), { expirationTtl: 60 });
+    return true;
+  } catch (err) {
+    console.error("rate limit error:", err);
+    return true; // при ошибке KV не блокируем
+  }
+}
+
+// ---------- команды ----------
 function cmdStart(profile) {
   const name = profile.name || "Пользователь";
   return (
@@ -127,7 +155,23 @@ export default {
         if (update.message) {
           const { message } = update;
           const chatId = message.chat.id;
+          const userId = message.from?.id;
           const text = message.text || "";
+
+          // Rate limit: 15 сообщений в минуту на пользователя
+          if (userId !== undefined) {
+            const allowed = await checkRateLimit(env.RATE_LIMIT_KV, userId);
+            if (!allowed) {
+              await tgSend(BOT_TOKEN, chatId, "Слишком много сообщений. Подождите немного.");
+              return new Response("rate limited", { status: 429 });
+            }
+          }
+
+          // Лимит длины сообщения
+          if (text.length > MSG_MAX_LEN) {
+            await tgSend(BOT_TOKEN, chatId, "Сообщение слишком длинное.");
+            return new Response("message too long", { status: 413 });
+          }
 
           let reply;
           if (text === "/start") {
