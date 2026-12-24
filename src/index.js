@@ -14,8 +14,13 @@ import { buildReply } from "./reply.js";
 // ---------- константы ----------
 const RATE_LIMIT_MAX = 15;      // сообщений в минуту
 const MSG_MAX_LEN = 1000;       // макс. длина текста сообщения
-const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
-const AI_MAX_TOKENS = 300;
+// Цепочка моделей: если одна недоступна/устарела — пробуем следующую
+const AI_MODELS = [
+  "@cf/openai/gpt-oss-20b",
+  "@cf/meta/llama-4-scout-17b-16e-instruct",
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+];
+const AI_MAX_TOKENS = 400;
 
 // Базовый системный промпт: стиль по Голос.md + жёсткие запреты.
 const BASE_PROMPT = [
@@ -137,21 +142,41 @@ async function checkRateLimit(kv, userId) {
 // ---------- ответ ИИ ----------
 async function aiAnswer(AI, systemPrompt, userText) {
   if (!AI) return null; // binding не подключён — фолбэк
-  try {
-    const result = await AI.run(AI_MODEL, {
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userText },
-      ],
-      max_tokens: AI_MAX_TOKENS,
-      temperature: 0.7,
-    });
-    const text = (result && result.response ? String(result.response) : "").trim();
-    return text || null;
-  } catch (err) {
-    console.error("AI error:", err);
-    return null;
+  for (const model of AI_MODELS) {
+    try {
+      const result = await AI.run(model, {
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userText },
+        ],
+        max_tokens: AI_MAX_TOKENS,
+        temperature: 0.7,
+      });
+      let text = "";
+      if (result) {
+        if (typeof result.response === "string") text = result.response;
+        else if (result.result && typeof result.result.response === "string") {
+          text = result.result.response;
+        } else if (result.choices && result.choices[0]) {
+          // OpenAI-совместимый формат (gpt-oss и др.)
+          const msg = result.choices[0].message || {};
+          if (typeof msg.content === "string") text = msg.content;
+          else if (typeof result.choices[0].text === "string") {
+            text = result.choices[0].text;
+          }
+        }
+      }
+      text = (text || "").trim();
+      if (text) {
+        console.log("AI ok:", model, "len:", text.length);
+        return text;
+      }
+      console.error("AI empty response:", model, JSON.stringify(result).slice(0, 200));
+    } catch (err) {
+      console.error("AI error:", model, err && err.message ? err.message : String(err));
+    }
   }
+  return null;
 }
 
 // ---------- команды ----------
