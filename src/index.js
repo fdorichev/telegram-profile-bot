@@ -302,6 +302,7 @@ function cmdStart(profile) {
     `• /about — информация о владельце\n` +
     `• /projects — проекты\n` +
     `• /links — ссылки\n` +
+    `• /forget — стереть историю нашего диалога\n` +
     `• Просто напиши что-нибудь — отвечу на основе контекста`
   );
 }
@@ -313,8 +314,70 @@ function cmdHelp() {
     `• /about — кто я и чем занимаюсь\n` +
     `• /projects — список проектов\n` +
     `• /links — контактные ссылки\n` +
+    `• /forget — стереть историю нашего диалога\n` +
     `• Любой текст — ответ ИИ на основе контекста`
   );
+}
+
+function cmdForget() {
+  return `Диалог forgotten. Начинай с чистого листа — пиши что угодно.`;
+}
+
+// ---------- лог взаимодействий (кто и что спрашивает) ----------
+function logEntry(user, type, question, answer) {
+  return {
+    t: new Date().toISOString(),
+    u: user ? user.id : null,
+    n: user ? ((user.first_name || "") + (user.last_name ? " " + user.last_name : "")) : "",
+    un: user ? user.username || "" : "",
+    ty: type,
+    q: question,
+    a: answer,
+  };
+}
+
+async function logInteraction(kv, userId, user, entry) {
+  if (!kv || userId === undefined) return;
+  const today = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10); // СПб дата
+  const key = `logs:${today}`;
+  try {
+    const raw = await kv.get(key);
+    const arr = raw ? JSON.parse(raw) : [];
+    arr.push(entry);
+    await kv.put(key, JSON.stringify(arr.slice(-500)), { expirationTtl: 30 * 86400 });
+  } catch (err) {
+    console.error("log error:", err);
+  }
+}
+
+// ---------- приватная статистика (кто и что спрашивает) ----------
+function statsPage(days) {
+  let html = `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Бот-статистика</title>
+<style>body{font-family:system-ui,sans-serif;background:#000;color:#f4f5f7;padding:20px}table{width:100%;border-collapse:collapse}th,td{border:1px solid rgba(255,255,255,0.16);padding:8px;text-align:left}th{background:#101013;color:#9a9aa2}tr:nth-child(even){background:#0a0a0c}a{color:#8fe6ff}</style></head><body>
+<h2>🤖 Бот @fdorichev_github_bot — статистика (${days.length} дней)</h2>`;
+  let total = 0, byUser = {}, byType = {}, topQ = [];
+  for (const day of days) {
+    const arr = day.entries || [];
+    total += arr.length;
+    for (const e of arr) {
+      byUser[e.n || e.un || "anon"] = (byUser[e.n || e.un || "anon"] || 0) + 1;
+      byType[e.ty] = (byType[e.ty] || 0) + 1;
+      if (e.q) topQ.push({ q: e.q, a: e.a, n: e.n || e.un || "anon", t: e.t });
+    }
+  }
+  html += `<p>Всего взаимодействий: <b>${total}</b></p>`;
+  html += `<h3>По пользователям</h3><table><tr><th>Имя / username</th><th>Сообщений</th></tr>`;
+  for (const [name, c] of Object.entries(byUser).sort((a, b) => b[1] - a[1]).slice(0, 20)) {
+    html += `<tr><td>${name}</td><td>${c}</td></tr>`;
+  }
+  html += `</table><h3>По типам</h3><table><tr><th>Тип</th><th>Количество</th></tr>`;
+  for (const [ty, c] of Object.entries(byType)) html += `<tr><td>${ty}</td><td>${c}</td></tr>`;
+  html += `</table><h3>Последние вопросы</h3><table><tr><th>Время (UTC)</th><th>Кто</th><th>Вопрос</th><th>Ответ</th></tr>`;
+  for (const e of topQ.slice(-30).reverse()) {
+    html += `<tr><td>${new Date(e.t).toLocaleString()}</td><td>${e.n}</td><td>${e.q}</td><td>${e.a || "—"}</td></tr>`;
+  }
+  html += `</table></body></html>`;
+  return html;
 }
 
 // ---------- request handler ----------
@@ -333,6 +396,31 @@ export default {
     // Health check
     if (path === "/" || path === "/health") {
       return new Response("ok", { status: 200 });
+    }
+
+    // Приватная статистика: /stats/<секрет> — только владелец бота
+    if (path === "/stats" || path.startsWith("/stats/")) {
+      const pathSecret = path.split("/").pop();
+      if (WEBHOOK_SECRET && (!pathSecret || pathSecret === "stats" || pathSecret !== WEBHOOK_SECRET)) {
+        return new Response("unauthorized", { status: 401 });
+      }
+      try {
+        const days = [];
+        const today = new Date(Date.now() + 3 * 3600 * 1000);
+        for (let i = 0; i < 7; i++) {
+          const d = new Date(today);
+          d.setDate(d.getDate() - i);
+          const key = `logs:${d.toISOString().slice(0, 10)}`;
+          const raw = await env.RATE_LIMIT_KV.get(key);
+          days.push({ day: d.toISOString().slice(0, 10), entries: raw ? JSON.parse(raw) : [] });
+        }
+        return new Response(statsPage(days), {
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      } catch (err) {
+        console.error("stats error:", err);
+        return new Response("stats error", { status: 500 });
+      }
     }
 
     // Webhook endpoint: /webhook[/<secret>]
@@ -368,6 +456,7 @@ export default {
                 { command: "projects", description: "Проекты" },
                 { command: "links", description: "Ссылки" },
                 { command: "help", description: "Справка" },
+                { command: "forget", description: "Стереть историю диалога" },
               ],
             }),
           });
@@ -434,6 +523,7 @@ export default {
             if (allowed) {
               await tgSend(BOT_TOKEN, chatId, reply);
               await pushHistory(env.RATE_LIMIT_KV, userId, `(кнопка: ${data})`, reply);
+              await logInteraction(env.RATE_LIMIT_KV, userId, cb.from, logEntry(cb.from, "callback", data, reply));
             } else {
               await tgSend(BOT_TOKEN, chatId, "Слишком много сообщений. Подождите немного.");
             }
@@ -514,6 +604,15 @@ export default {
           } else if (cmd === "/links") {
             reply = buildReply.links(profile);
             markup = quickButtons("links");
+          } else if (cmd === "/forget") {
+            if (userId !== undefined) {
+              await env.RATE_LIMIT_KV.delete(`history:${userId}`);
+              reply = "Диалог forgotten. Начинай с чистого листа — пиши что угодно.";
+            } else {
+              reply = "Не удалось очистить историю.";
+            }
+            markup = quickButtons();
+            await logInteraction(env.RATE_LIMIT_KV, userId, message.from, logEntry(message.from, "forget", "/forget", reply));
           } else if (cmd.startsWith("/")) {
             reply = "Неизвестная команда. Напиши /help для списка.";
             markup = quickButtons();
@@ -534,6 +633,7 @@ export default {
                 reply_markup: quickButtons(),
               });
               await pushHistory(env.RATE_LIMIT_KV, userId, text, ai);
+              await logInteraction(env.RATE_LIMIT_KV, userId, message.from, logEntry(message.from, "ai", text, ai));
               return new Response("ok", { status: 200 });
             }
             reply = buildReply.short(profile); // фолбэк при ошибке ИИ
@@ -543,6 +643,7 @@ export default {
           await tgSend(BOT_TOKEN, chatId, reply, markup ? { reply_markup: markup } : {});
           if (recordHistory && userId !== undefined) {
             await pushHistory(env.RATE_LIMIT_KV, userId, text, reply);
+            await logInteraction(env.RATE_LIMIT_KV, userId, message.from, logEntry(message.from, "command", text, reply));
           }
           return new Response("ok", { status: 200 });
         }
