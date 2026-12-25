@@ -335,15 +335,18 @@ export default {
       return new Response("ok", { status: 200 });
     }
 
-    // Webhook endpoint: /webhook/<secret>
-    if (path.startsWith("/webhook/")) {
-      const secret = path.split("/").pop();
-      if (WEBHOOK_SECRET && secret !== WEBHOOK_SECRET) {
-        return new Response("unauthorized", { status: 401 });
-      }
+    // Webhook endpoint: /webhook[/<secret>]
+    // Настоящие апдейты от Telegram носят заголовок X-Telegram-Bot-Api-Secret-Token
+    // (ставим при регистрации вебхука через setup_webhook с secret_token).
+    // Самообслуживание (setup_commands / setup_webhook) инициируется нами и
+    // допускается при совпадении секрета в пути URL.
+    if (path === "/webhook" || path.startsWith("/webhook/")) {
       if (request.method !== "POST") {
         return new Response("method not allowed", { status: 405 });
       }
+
+      const pathSecret = path.split("/").pop();
+      const pathIsSecret = pathSecret !== "webhook" && pathSecret.length > 0;
 
       try {
         const update = await request.json();
@@ -352,6 +355,9 @@ export default {
         // POST {"setup_commands": true} — воркер вызовет setMyCommands
         // своим токеном (токен нигде не светится)
         if (update.setup_commands) {
+          if (WEBHOOK_SECRET && (!pathIsSecret || pathSecret !== WEBHOOK_SECRET)) {
+            return new Response("unauthorized", { status: 401 });
+          }
           const res = await fetch(tgUrl(BOT_TOKEN, "setMyCommands"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -368,6 +374,35 @@ export default {
           const out = await res.text();
           console.log("setMyCommands:", out);
           return new Response(out, { status: res.ok ? 200 : 500 });
+        }
+
+        // --- разовая настройка: зарегистрировать вебхук в Telegram ---
+        // POST {"setup_webhook": true} — воркер вызовет setWebhook со своим
+        // токеном и secret_token, чтобы входящие апдейты приходили с
+        // заголовком X-Telegram-Bot-Api-Secret-Token.
+        if (update.setup_webhook) {
+          if (WEBHOOK_SECRET && (!pathIsSecret || pathSecret !== WEBHOOK_SECRET)) {
+            return new Response("unauthorized", { status: 401 });
+          }
+          const webhookUrl = new URL("/webhook/" + WEBHOOK_SECRET, request.url).href;
+          const res = await fetch(tgUrl(BOT_TOKEN, "setWebhook"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              url: webhookUrl,
+              secret_token: WEBHOOK_SECRET,
+              drop_pending_updates: true,
+            }),
+          });
+          const out = await res.text();
+          console.log("setWebhook:", out);
+          return new Response(out, { status: res.ok ? 200 : 500 });
+        }
+
+        // --- настоящие апдейты от Telegram: валидируем secret_token заголовок ---
+        const headerSecret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
+        if (WEBHOOK_SECRET && headerSecret !== WEBHOOK_SECRET) {
+          return new Response("unauthorized", { status: 401 });
         }
 
         // --- быстрые кнопки ---
