@@ -319,10 +319,6 @@ function cmdHelp() {
   );
 }
 
-function cmdForget() {
-  return `Диалог forgotten. Начинай с чистого листа — пиши что угодно.`;
-}
-
 // ---------- лог взаимодействий (кто и что спрашивает) ----------
 function logEntry(user, type, question, answer) {
   return {
@@ -488,9 +484,27 @@ export default {
           return new Response(out, { status: res.ok ? 200 : 500 });
         }
 
-        // --- настоящие апдейты от Telegram: валидируем secret_token заголовок ---
+        // --- диагностика: текущее состояние вебхука в Telegram ---
+        if (update.webhook_info) {
+          if (WEBHOOK_SECRET && (!pathIsSecret || pathSecret !== WEBHOOK_SECRET)) {
+            return new Response("unauthorized", { status: 401 });
+          }
+          const res = await fetch(tgUrl(BOT_TOKEN, "getWebhookInfo"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+          });
+          const out = await res.text();
+          return new Response(out, { status: res.ok ? 200 : 500 });
+        }
+
+        // --- настоящие апдейты от Telegram: валидируем secret_token ---
+        // Заголовок ставится при регистрации вебхука (setup_webhook).
+        // Запасной вход: секрет в URL пути тоже считается аутентификацией —
+        // бот не «глохнет», даже если заголовок где-то потеряется.
         const headerSecret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
-        if (WEBHOOK_SECRET && headerSecret !== WEBHOOK_SECRET) {
+        const pathOk = pathIsSecret && pathSecret === WEBHOOK_SECRET;
+        if (WEBHOOK_SECRET && headerSecret !== WEBHOOK_SECRET && !pathOk) {
           return new Response("unauthorized", { status: 401 });
         }
 
@@ -607,7 +621,7 @@ export default {
           } else if (cmd === "/forget") {
             if (userId !== undefined) {
               await env.RATE_LIMIT_KV.delete(`history:${userId}`);
-              reply = "Диалог forgotten. Начинай с чистого листа — пиши что угодно.";
+              reply = "Диалог забыт. Начинай с чистого листа — пиши что угодно.";
             } else {
               reply = "Не удалось очистить историю.";
             }
