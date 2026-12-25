@@ -445,10 +445,36 @@ export default {
           const { message } = update;
           const chatId = message.chat.id;
           const userId = message.from?.id;
-          const text = (message.text || message.caption || "").trim();
-          const cmd = normalizeCommand(text);
+          let text = (message.text || message.caption || "").trim();
+          let cmd = normalizeCommand(text);
 
-          // Фото/стикеры/голосовые без подписи — игнорируем
+          // Голосовое — расшифровываем через Whisper и обрабатываем как текст
+          if (!cmd && message.voice && env.AI) {
+            try {
+              const fileRes = await fetch(tgUrl(BOT_TOKEN, "getFile"), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ file_id: message.voice.file_id }),
+              });
+              const fileData = await fileRes.json();
+              if (fileData.ok && fileData.result?.file_path) {
+                const fileUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${fileData.result.file_path}`;
+                const audioRes = await fetch(fileUrl);
+                const audioBuffer = await audioRes.arrayBuffer();
+                const whisper = await env.AI.run("@cf/openai/whisper", {
+                  audio: audioBuffer,
+                });
+                const transcript = (whisper && whisper.text) || "";
+                text = transcript.trim();
+                cmd = normalizeCommand(text);
+                console.log("voice transcribed:", text.slice(0, 120));
+              }
+            } catch (err) {
+              console.error("voice transcription error:", err);
+            }
+          }
+
+          // Фото/стикеры/голосовые без подписи (и без расшифровки) — игнорируем
           if (!cmd) {
             return new Response("ok", { status: 200 });
           }
