@@ -581,6 +581,12 @@ function cmdHelp(cfg) {
 }
 
 // ---------- лог взаимодействий (кто и что спрашивает) ----------
+// Статистика хранится за неделю: TTL ключей — LOG_DAYS дней, а суммарно
+// в KV лежит не больше LOG_MAX записей (при переполнении режутся самые старые).
+const LOG_DAYS = 7;
+const LOG_MAX = 1500;
+const LOG_TTL = LOG_DAYS * 86400;
+
 function logEntry(user, type, question, answer) {
   return {
     t: new Date().toISOString(),
@@ -595,13 +601,36 @@ function logEntry(user, type, question, answer) {
 
 async function logInteraction(kv, userId, user, entry) {
   if (!kv || userId === undefined) return;
-  const today = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10); // СПб дата
-  const key = `logs:${today}`;
+  const now = new Date(Date.now() + 3 * 3600 * 1000); // СПб дата
+  const key = `logs:${now.toISOString().slice(0, 10)}`;
   try {
     const raw = await kv.get(key);
     const arr = raw ? JSON.parse(raw) : [];
     arr.push(entry);
-    await kv.put(key, JSON.stringify(arr.slice(-500)), { expirationTtl: 30 * 86400 });
+    // Недельное окно: считаем записи за LOG_DAYS дней и режем самые старые,
+    // чтобы суммарно в KV было не больше LOG_MAX записей.
+    const olderKeys = [];
+    for (let i = 1; i < LOG_DAYS; i++) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - i);
+      olderKeys.push(`logs:${d.toISOString().slice(0, 10)}`);
+    }
+    const olderRaws = await Promise.all(olderKeys.map((k) => kv.get(k)));
+    const older = olderRaws.map((r, i) => ({ key: olderKeys[i], arr: r ? JSON.parse(r) : [] }));
+    let excess = arr.length + older.reduce((s, o) => s + o.arr.length, 0) - LOG_MAX;
+    // Сначала чистим самые старые дни (olderKeys идёт от вчера к 6 дням назад),
+    // внутри дня — с начала массива (там самые старые записи).
+    for (let i = older.length - 1; i >= 0 && excess > 0; i--) {
+      const o = older[i];
+      if (!o.arr.length) continue;
+      const cut = Math.min(excess, o.arr.length);
+      o.arr.splice(0, cut);
+      excess -= cut;
+      if (o.arr.length) await kv.put(o.key, JSON.stringify(o.arr), { expirationTtl: LOG_TTL });
+      else await kv.delete(o.key);
+    }
+    if (excess > 0) arr.splice(0, Math.min(excess, arr.length));
+    await kv.put(key, JSON.stringify(arr), { expirationTtl: LOG_TTL });
   } catch (err) {
     console.error("log error:", err);
   }
@@ -634,16 +663,16 @@ function statsPage(days) {
       if (e.q) qs.push(e);
     }
   }
-  // Последние 30 вопросов: сортировка по времени, свежие сверху.
+  // Все вопросы за неделю: сортировка по времени, свежие сверху.
   // Дни приходят от сегодня к прошлым, внутри дня — порядок записи,
-  // поэтому простое «последние 30 из массива» показывало бы самые старые.
+  // поэтому простое «последние из массива» показывало бы самые старые.
   qs.sort((a, b) => String(b.t ?? "").localeCompare(String(a.t ?? "")));
-  const rows = qs.slice(0, 30)
+  const rows = qs.slice(0, LOG_MAX)
     .map((e) => `<tr><td>${escHtml(fmtMsk(e.t))}</td><td>${escHtml(e.n || e.un || "anon")}</td><td>${escHtml(e.q)}</td><td>${escHtml(e.a || "—")}</td></tr>`);
-  const tbl = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 20)
+  const tbl = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])
     .map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${v}</td></tr>`).join("");
   const head = "<tr><th>Время (МСК)</th><th>Кто</th><th>Вопрос</th><th>Ответ</th></tr>";
-  return `<!doctype html><meta charset=utf-8><title>Бот-статистика</title><style>body{background:#000;color:#eee;font:14px sans-serif}table{border-collapse:collapse}td,th{border:1px solid #444;padding:4px;text-align:left}th{background:#101013}</style><h2>@fdorichev_github_bot — ${total} за ${days.length} дн.</h2><h3>Пользователи</h3><table>${tbl(byUser)}</table><h3>Типы</h3><table>${tbl(byType)}</table><h3>Вопросы (последние ${Math.min(30, qs.length)})</h3><table>${head}${rows.join("")}</table>`;
+  return `<!doctype html><meta charset=utf-8><title>Бот-статистика</title><style>body{background:#000;color:#eee;font:14px sans-serif}table{border-collapse:collapse}td,th{border:1px solid #444;padding:4px;text-align:left}th{background:#101013}</style><h2>@fdorichev_github_bot — ${total} за ${days.length} дн.</h2><h3>Пользователи</h3><table>${tbl(byUser)}</table><h3>Типы</h3><table>${tbl(byType)}</table><h3>Вопросы (${qs.length} за ${days.length} дн.)</h3><table>${head}${rows.join("")}</table>`;
 }
 
 // ---------- request handler ----------
@@ -673,7 +702,7 @@ export default {
       try {
         const days = [];
         const today = new Date(Date.now() + 3 * 3600 * 1000);
-        for (let i = 0; i < 7; i++) {
+        for (let i = 0; i < LOG_DAYS; i++) {
           const d = new Date(today);
           d.setDate(d.getDate() - i);
           const key = `logs:${d.toISOString().slice(0, 10)}`;

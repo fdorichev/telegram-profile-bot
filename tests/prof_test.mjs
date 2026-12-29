@@ -17,10 +17,12 @@ function eq(name, got, want) {
 
 function makeKV() {
   const map = new Map();
+  const opts = new Map();
   return {
     map,
+    opts,
     async get(k) { return map.has(k) ? map.get(k) : null; },
-    async put(k, v) { map.set(k, String(v)); },
+    async put(k, v, o) { map.set(k, String(v)); opts.set(k, o || null); },
     async delete(k) { map.delete(k); },
   };
 }
@@ -263,6 +265,46 @@ for (const [cmd, expected, excluded] of [
 {
   const res = await worker.fetch(new Request("https://bot.test/stats/not-the-secret"), makeEnv(), { waitUntil() {} });
   ok("/stats: чужой секрет 401", res.status === 401);
+}
+// --- /stats: все вопросы за неделю (не обрезаются на 30) ---
+{
+  const d = new Date(Date.now() + 3 * 3600 * 1000);
+  const key = `logs:${d.toISOString().slice(0, 10)}`;
+  const env = makeEnv();
+  const arr = Array.from({ length: 35 }, (_, i) => ({
+    t: new Date(Date.now() - i * 1000).toISOString(), n: "Test", ty: "ai", q: `вопрос ${i}`, a: "ок",
+  }));
+  await env.RATE_LIMIT_KV.put(key, JSON.stringify(arr));
+  const res = await worker.fetch(new Request("https://bot.test/stats/secret"), env, { waitUntil() {} });
+  const html = await res.text();
+  const qsPart = html.split("Вопросы")[1] || "";
+  const rows = [...qsPart.matchAll(/<tr><td>.*?<\/td><td>.*?<\/td><td>(.*?)<\/td><td>/g)].map((m) => m[1]);
+  ok("/stats: показывает все вопросы за неделю (не 30)",
+    res.status === 200 && rows.length === 35 && html.includes("35 за 7 дн."), `rows=${rows.length}`);
+}
+// --- лог: лимит 1500 записей за неделю, режутся самые старые, TTL 7 дней ---
+{
+  const dayKey = (i) => {
+    const d = new Date(Date.now() + 3 * 3600 * 1000);
+    d.setDate(d.getDate() - i);
+    return `logs:${d.toISOString().slice(0, 10)}`;
+  };
+  const mk = (n, tag) => Array.from({ length: n }, (_, i) => ({
+    t: new Date().toISOString(), n: "Old", ty: "ai", q: `${tag}${i}`, a: "a",
+  }));
+  const env = makeEnv();
+  await env.RATE_LIMIT_KV.put(dayKey(1), JSON.stringify(mk(800, "y")));
+  await env.RATE_LIMIT_KV.put(dayKey(2), JSON.stringify(mk(800, "o")));
+  const r = await post(env, callbackUpdate("about", { userId: 9955001 }));
+  const day1 = JSON.parse(await env.RATE_LIMIT_KV.get(dayKey(1)));
+  const day2 = JSON.parse(await env.RATE_LIMIT_KV.get(dayKey(2)));
+  const todayArr = JSON.parse(await env.RATE_LIMIT_KV.get(dayKey(0)));
+  const total = day1.length + day2.length + todayArr.length;
+  ok("лог: не больше 1500 записей за неделю", r.status === 200 && total === 1500, `total=${total}`);
+  ok("лог: режутся самые старые записи (2-дневный ключ)",
+    day2.length === 699 && day2[0].q === "o101" && day1.length === 800 && todayArr.length === 1);
+  const o = env.RATE_LIMIT_KV.opts.get(dayKey(0));
+  ok("лог: TTL ключа — неделя (604800 с)", !!o && o.expirationTtl === 604800, JSON.stringify(o));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
