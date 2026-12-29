@@ -33,11 +33,23 @@ telegram-profile-bot/
 ├── src/
 │   ├── index.js      # Cloudflare Worker (вебхук Telegram, rate limiting)
 │   ├── reply.js      # формирование ответов (HTML)
+├── tests/
+│   └── prof_test.mjs # детерминированные тесты без сети
 ├── bot_cfg.json      # локальный конфиг для KV-ключа cfg (приватный, не в git)
 ├── wrangler.toml     # конфиг Cloudflare Workers
 ├── .env.example      # шаблон переменных окружения
 └── README.md
 ```
+
+## Тесты
+
+Без сети и внешних зависимостей, чистый Node:
+
+```bash
+node tests/prof_test.mjs
+```
+
+Покрывают форматы ответов, HTML-экранирование, кнопки, команды, guard'ы (группы, дедупликация, авторизация вебхука), `/forget`, `/health` и `/stats` (сортировка свежие-сверху, время МСК, XSS).
 
 ## Быстрый старт
 
@@ -131,6 +143,17 @@ wrangler kv key put cfg --path bot_cfg.json --namespace-id <KV_NAMESPACE_ID> --r
 ```
 
 Если ключа нет, воркер работает на коротких фолбэках из `src/index.js`.
+
+## Деплой и секреты
+
+Обычный путь — `wrangler deploy`: он сам наследует существующие секреты (`bindings_inherit=strict`).
+
+Если загружаешь новую версию напрямую через REST API (`POST .../workers/scripts/<name>/versions`), помни:
+
+- секреты (`BOT_TOKEN`, `PROFILE_JSON`, `WEBHOOK_SECRET`, `OPENROUTER_API_KEY`) **не наследуются сами** — перечисли их в metadata как `{"type": "inherit", "name": "<SECRET>"}` и добавь `?bindings_inherit=strict`;
+- `inherit`-биндинги резолвятся против **последней загруженной** версии, а не задеплоенной;
+- проверить биндинги версии: `GET .../workers/scripts/<name>/versions/<version_id>` → `resources.bindings`;
+- после загрузки версии нужен отдельный `POST .../deployments`, иначе она не поедет в прод.
 
 ## Безопасность
 

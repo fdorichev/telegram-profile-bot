@@ -614,20 +614,36 @@ function escHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+// Время записи в МСК (UTC+3), короткий формат: 2026-12-29 11:22
+function fmtMsk(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return String(iso ?? "");
+  const m = new Date(d.getTime() + 3 * 3600 * 1000);
+  const p = (x) => String(x).padStart(2, "0");
+  return `${m.getUTCFullYear()}-${p(m.getUTCMonth() + 1)}-${p(m.getUTCDate())} ${p(m.getUTCHours())}:${p(m.getUTCMinutes())}`;
+}
+
 function statsPage(days) {
-  let total = 0, byUser = {}, byType = {}, rows = [];
+  let total = 0, byUser = {}, byType = {}, qs = [];
   for (const day of days) {
     for (const e of day.entries || []) {
       total++;
       const who = e.n || e.un || "anon";
       byUser[who] = (byUser[who] || 0) + 1;
       byType[e.ty] = (byType[e.ty] || 0) + 1;
-      if (e.q) rows.push(`<tr><td>${escHtml(e.t)}</td><td>${escHtml(who)}</td><td>${escHtml(e.q)}</td><td>${escHtml(e.a || "—")}</td></tr>`);
+      if (e.q) qs.push(e);
     }
   }
+  // Последние 30 вопросов: сортировка по времени, свежие сверху.
+  // Дни приходят от сегодня к прошлым, внутри дня — порядок записи,
+  // поэтому простое «последние 30 из массива» показывало бы самые старые.
+  qs.sort((a, b) => String(b.t ?? "").localeCompare(String(a.t ?? "")));
+  const rows = qs.slice(0, 30)
+    .map((e) => `<tr><td>${escHtml(fmtMsk(e.t))}</td><td>${escHtml(e.n || e.un || "anon")}</td><td>${escHtml(e.q)}</td><td>${escHtml(e.a || "—")}</td></tr>`);
   const tbl = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 20)
     .map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${v}</td></tr>`).join("");
-  return `<!doctype html><meta charset=utf-8><title>Бот-статистика</title><style>body{background:#000;color:#eee;font:14px sans-serif}table{border-collapse:collapse}td{border:1px solid #444;padding:4px}</style><h2>@fdorichev_github_bot — ${total} за ${days.length} дн.</h2><h3>Пользователи</h3><table>${tbl(byUser)}</table><h3>Типы</h3><table>${tbl(byType)}</table><h3>Вопросы</h3><table>${rows.slice(-30).reverse().join("")}</table>`;
+  const head = "<tr><th>Время (МСК)</th><th>Кто</th><th>Вопрос</th><th>Ответ</th></tr>";
+  return `<!doctype html><meta charset=utf-8><title>Бот-статистика</title><style>body{background:#000;color:#eee;font:14px sans-serif}table{border-collapse:collapse}td,th{border:1px solid #444;padding:4px;text-align:left}th{background:#101013}</style><h2>@fdorichev_github_bot — ${total} за ${days.length} дн.</h2><h3>Пользователи</h3><table>${tbl(byUser)}</table><h3>Типы</h3><table>${tbl(byType)}</table><h3>Вопросы (последние ${Math.min(30, qs.length)})</h3><table>${head}${rows.join("")}</table>`;
 }
 
 // ---------- request handler ----------
