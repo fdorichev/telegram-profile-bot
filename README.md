@@ -1,101 +1,109 @@
-# telegram-profile-bot
+---
+title: "Telegram Profile Bot"
+type: project
+status: active
+updated: 2026-12-29
+summary: "Personal Telegram bot on Cloudflare Workers that answers from a secret profile, project links, and RAG context stored in KV."
+---
 
-Персональный Telegram-бот `@fdorichev_github_bot` на Cloudflare Workers (бесплатно).
-Отвечает в личке на основе секрета `PROFILE_JSON` в Cloudflare (информация о владельце, проекты, ссылки).
-Файл `profile.json` приватный — **не хранится в репозитории**.
+# Telegram Profile Bot
 
-## Что умеет
+Personal Telegram bot `@fdorichev_github_bot` on Cloudflare Workers (free).
+Responds in private chats based on the `PROFILE_JSON` secret in Cloudflare (owner information, projects, links).
+The `profile.json` file is private — **not stored in the repository**.
 
-- `/start` — приветствие и краткая справка
-- `/help` — список команд
-- `/about` — кто я и чем занимаюсь
-- `/projects` — список проектов со ссылками
-- `/links` — контактные ссылки
-- Быстрые кнопки и команды `/about` `/projects` `/links` отдают тексты из `PROFILE_JSON` с HTML-разметкой
-- Любой текст — ответ ИИ на основе RAG-контекста из KV (`context`) и истории диалога
-- Базовый промпт, стоп-слова, имена и тексты `/start` `/help` вынесены в KV-ключ `cfg` (`bot_cfg.json`), чтобы воркер оставался компактным; код читает их один раз на изолят с короткими фолбэками
-- Голосовые — Whisper → текст → как обычное сообщение
-- Цепочка моделей: `gpt-oss-120b` (Workers AI) → OpenRouter free (nemotron-lightning → nemotron-nano-omni → openrouter/free) → `llama-4-scout` (Workers AI) → заглушка
+## Features
 
-## Защита от спама
+- `/start` — greeting and brief help
+- `/help` — list of commands
+- `/about` — who I am and what I do
+- `/projects` — list of projects with links
+- `/links` — contact links
+- Quick buttons and commands `/about` `/projects` `/links` return texts from `PROFILE_JSON` with HTML markup
+- Any text — AI response based on RAG context from KV (`context`) and conversation history
+- The base prompt, stop words, names, and `/start` `/help` texts are moved to the KV key `cfg` (`bot_cfg.json`) to keep the worker compact; the code reads them once per isolate with short fallbacks
+- Voice messages — Whisper → text → handled as a regular message
+- Model chain: `gpt-oss-120b` (Workers AI) → OpenRouter free (nemotron-lightning → nemotron-nano-omni → openrouter/free) → `llama-4-scout` (Workers AI) → stub
 
-- **Лимиты:** 15 реальных запросов в минуту и 60 в день на пользователя — один KV-ключ `lim:{userId}` (минутный антифлуд + защита дневного пула нейронов). Команды и стикеры/фото без текста квоту не тратят; быстрые кнопки — только минутный лимит.
-- **Лимит длины:** 1000 символов на сообщение (2000+ символов — подсказка, без списания квоты)
-- **Только private-чаты:** в группах бот молчит и не раскрывает личный контекст
-- **Дедупликация:** повторные доставки Telegram с тем же `update_id` отсекаются (`upd:{update_id}`, TTL 24 ч)
-- **Вебхук:** обработанные события (включая лимиты и ошибки AI) всегда возвращают 200, чтобы Telegram не ретраил их; авторизация — заголовок `X-Telegram-Bot-Api-Secret-Token` или точный секрет в пути
-- **Таймауты:** 10 с на Telegram/OpenRouter, 25 с на Workers AI/Whisper; `/stats` экранирует пользовательский ввод (XSS)
+## Anti-spam
 
-## Структура
+- **Limits:** 15 real requests per minute and 60 per day per user — one KV key `lim:{userId}` (per-minute anti-flood + daily neuron pool protection). Commands and stickers/photos without text do not spend quota; quick buttons — only the per-minute limit.
+- **Length limit:** 1000 characters per message (2000+ characters — hint, without quota charge)
+- **Private chats only:** in groups the bot stays silent and does not expose personal context
+- **Deduplication:** repeated Telegram deliveries with the same `update_id` are filtered out (`upd:{update_id}`, TTL 24 h)
+- **Webhook:** processed events (including limits and AI errors) always return 200 so Telegram does not retry them; authorization — the `X-Telegram-Bot-Api-Secret-Token` header or the exact secret in the path
+- **Timeouts:** 10 s for Telegram/OpenRouter, 25 s for Workers AI/Whisper; `/stats` escapes user input (XSS)
+
+## Structure
 
 ```
 telegram-profile-bot/
 ├── src/
-│   ├── index.js      # Cloudflare Worker (вебхук Telegram, rate limiting)
-│   ├── reply.js      # формирование ответов (HTML)
+│   ├── index.js      # Cloudflare Worker (Telegram webhook, rate limiting)
+│   ├── reply.js      # response generation (HTML)
 ├── tests/
-│   └── prof_test.mjs # детерминированные тесты без сети
-├── bot_cfg.json      # локальный конфиг для KV-ключа cfg (приватный, не в git)
-├── wrangler.toml     # конфиг Cloudflare Workers
-├── .env.example      # шаблон переменных окружения
+│   └── prof_test.mjs # deterministic offline tests
+├── bot_cfg.json      # local config for the cfg KV key (private, not in git)
+├── wrangler.toml     # Cloudflare Workers config
+├── .env.example      # environment variable template
 └── README.md
 ```
 
-## Тесты
+## Tests
 
-Без сети и внешних зависимостей, чистый Node:
+No network or external dependencies, pure Node:
 
 ```bash
 node tests/prof_test.mjs
 ```
 
-Покрывают форматы ответов, HTML-экранирование, кнопки, команды, guard'ы (группы, дедупликация, авторизация вебхука), `/forget`, `/health` и `/stats` (сортировка свежие-сверху, время МСК, XSS).
+They cover response formats, HTML escaping, buttons, commands, guards (groups, deduplication, webhook authorization), `/forget`, `/health`, and `/stats` (newest-first sorting, Moscow time, XSS).
 
-## Быстрый старт
+## Quick Start
 
-### 1. Установите wrangler
+### 1. Install wrangler
 
 ```bash
 npm install -g wrangler
 wrangler login
 ```
 
-### 2. Скопируйте и заполните переменные
+### 2. Copy and fill in the variables
 
 ```bash
 cp .env.example .env
-# отредактируй .env: вставь BOT_TOKEN от @BotFather
+# edit .env: insert BOT_TOKEN from @BotFather
 ```
 
-### 3. Создайте KV namespace для rate limiting
+### 3. Create a KV namespace for rate limiting
 
 ```bash
 wrangler kv namespace create RATE_LIMIT_KV
 ```
 
-Добавьте в `wrangler.toml` полученные `binding` и `id`:
+Add the resulting `binding` and `id` to `wrangler.toml`:
 
 ```toml
 [[kv_namespaces]]
 binding = "RATE_LIMIT_KV"
-id = "<ваш-id>"
+id = "<your-id>"
 ```
 
-### 4. Добавь секреты в Cloudflare
+### 4. Add secrets to Cloudflare
 
 ```bash
 wrangler secret put BOT_TOKEN
-wrangler secret put PROFILE_JSON   # JSON-строка профиля
-wrangler secret put WEBHOOK_SECRET   # опционально, для защиты вебхука
+wrangler secret put PROFILE_JSON   # JSON string of the profile
+wrangler secret put WEBHOOK_SECRET   # optional, to protect the webhook
 ```
 
-### 5. Запустите локально
+### 5. Run locally
 
 ```bash
 wrangler dev
 ```
 
-### 6. Закоммитьте и задеплойте
+### 6. Commit and deploy
 
 ```bash
 git add .
@@ -104,9 +112,9 @@ git push origin main
 wrangler deploy
 ```
 
-### 7. Установите вебхук (один раз после деплоя)
+### 7. Set the webhook (once after deployment)
 
-Замени `<WORKER_URL>` на URL твоего воркера, `<SECRET>` — на WEBHOOK_SECRET:
+Replace `<WORKER_URL>` with your worker URL and `<SECRET>` with WEBHOOK_SECRET:
 
 ```bash
 curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" \
@@ -114,54 +122,54 @@ curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" \
   -d '{"url":"https://<WORKER_URL>/webhook/<SECRET>","secret_token":"<SECRET>"}'
 ```
 
-Проверить вебхук:
+Check the webhook:
 ```bash
 curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
 ```
 
-Удалить вебхук (если нужно переключиться на polling):
+Delete the webhook (if you need to switch to polling):
 ```bash
 curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/deleteWebhook"
 ```
 
-## Редактирование профиля
+## Editing the profile
 
-Профиль хранится в secreto `PROFILE_JSON` в Cloudflare, не в файле. Обновить:
+The profile is stored in the `PROFILE_JSON` secret in Cloudflare, not in a file. To update:
 
 ```bash
 echo '{"name":"Имя","about":"О себе","projects":[],"links":{}}' | wrangler secret put PROFILE_JSON
 ```
 
-После изменения нужно перезапустить воркер (`wrangler deploy`).
+After the change, restart the worker (`wrangler deploy`).
 
-## Конфиг бота в KV
+## Bot config in KV
 
-Промпт, стоп-слова, имена и тексты `/start` и `/help` лежат в KV-ключе `cfg` (локальная копия — `bot_cfg.json`, в git не попадает). Обновить без деплоя кода:
+The prompt, stop words, names, and `/start` and `/help` texts are stored in the KV key `cfg` (local copy — `bot_cfg.json`, not tracked by git). Update without a code deploy:
 
 ```bash
 wrangler kv key put cfg --path bot_cfg.json --namespace-id <KV_NAMESPACE_ID> --remote
 ```
 
-Если ключа нет, воркер работает на коротких фолбэках из `src/index.js`.
+If the key is missing, the worker uses short fallbacks from `src/index.js`.
 
-## Деплой и секреты
+## Deployment and secrets
 
-Обычный путь — `wrangler deploy`: он сам наследует существующие секреты (`bindings_inherit=strict`).
+The usual path is `wrangler deploy`: it inherits existing secrets automatically (`bindings_inherit=strict`).
 
-Если загружаешь новую версию напрямую через REST API (`POST .../workers/scripts/<name>/versions`), помни:
+If you upload a new version directly via the REST API (`POST .../workers/scripts/<name>/versions`), remember:
 
-- секреты (`BOT_TOKEN`, `PROFILE_JSON`, `WEBHOOK_SECRET`, `OPENROUTER_API_KEY`) **не наследуются сами** — перечисли их в metadata как `{"type": "inherit", "name": "<SECRET>"}` и добавь `?bindings_inherit=strict`;
-- `inherit`-биндинги резолвятся против **последней загруженной** версии, а не задеплоенной;
-- проверить биндинги версии: `GET .../workers/scripts/<name>/versions/<version_id>` → `resources.bindings`;
-- после загрузки версии нужен отдельный `POST .../deployments`, иначе она не поедет в прод.
+- secrets (`BOT_TOKEN`, `PROFILE_JSON`, `WEBHOOK_SECRET`, `OPENROUTER_API_KEY`) are **not inherited automatically** — list them in metadata as `{"type": "inherit", "name": "<SECRET>"}` and add `?bindings_inherit=strict`;
+- `inherit` bindings resolve against the **last uploaded** version, not the deployed one;
+- check version bindings: `GET .../workers/scripts/<name>/versions/<version_id>` → `resources.bindings`;
+- after uploading a version, a separate `POST .../deployments` is required, otherwise it will not roll out to production.
 
-## Безопасность
+## Security
 
-- `BOT_TOKEN` и `PROFILE_JSON` хранятся только в Cloudflare Secrets, не попадают в репозиторий
-- `profile.json` удалён из git (приватный файл лежит только локально)
-- Пользовательский ввод не попадает в ответы бота — профиль только из секрета
-- Вебхук защищён `WEBHOOK_SECRET` в пути URL
+- `BOT_TOKEN` and `PROFILE_JSON` are stored only in Cloudflare Secrets and do not enter the repository
+- `profile.json` was removed from git (the private file exists only locally)
+- User input does not enter bot responses — the profile comes only from the secret
+- The webhook is protected by `WEBHOOK_SECRET` in the URL path
 
-## Лицензия
+## License
 
-Личное использование.
+Personal use.
