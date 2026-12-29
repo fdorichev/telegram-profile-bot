@@ -653,7 +653,8 @@ function fmtMsk(iso) {
 }
 
 function statsPage(days) {
-  let total = 0, byUser = {}, byType = {}, qs = [];
+  let total = 0;
+  const byUser = {}, byType = {}, qs = [];
   for (const day of days) {
     for (const e of day.entries || []) {
       total++;
