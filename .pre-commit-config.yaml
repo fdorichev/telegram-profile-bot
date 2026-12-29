@@ -1,0 +1,55 @@
+# Pre-commit configuration for My_Brain / 03_PROJECTS
+# Secret scanning: gitleaks + trufflehog
+# Dependency scanning: pip-audit (Python) + npm audit (Node)
+# Lint: ruff (Python) + eslint (Node) — already configured per-project
+
+repos:
+
+  # --- Built-in hooks (no external install) ---
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: end-of-file-fixer
+        exclude: '(portal-cube/|\.min\.js|gallery\.js|app\.js|dist/)'
+      - id: trailing-whitespace
+        exclude: '(portal-cube/|\.min\.js|gallery\.js|app\.js|dist/)'
+      - id: check-added-large-files
+        args: ["--maxkb=500"]
+      - id: detect-private-key
+
+  # --- Secret scanning: gitleaks ---
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.22.0
+    hooks:
+      - id: gitleaks
+
+  # --- Secret scanning: trufflehog (filesystem) ---
+  - repo: https://github.com/trufflesecurity/trufflehog
+    rev: v3.101.0
+    hooks:
+      - id: trufflehog
+
+  # --- Python dependency scanning: pip-audit (local, system) ---
+  - repo: local
+    hooks:
+      - id: pip-audit
+        name: pip-audit
+        entry: pip-audit
+        language: system
+        types: [python]
+        files: '(requirements\.txt|setup\.py|pyproject\.toml)$'
+        pass_filenames: false
+
+  # --- Node dependency scanning: npm audit (local, system) ---
+  - repo: local
+    hooks:
+      - id: npm-audit
+        name: npm audit
+        entry: bash -c 'test -f package-lock.json && npm audit || echo "no lockfile, skipping"'
+        language: system
+        types: [json]
+        files: '(package-lock\.json|package\.json)$'
+        pass_filenames: false
