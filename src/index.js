@@ -746,7 +746,11 @@ export default {
             body: JSON.stringify({
               url: webhookUrl,
               secret_token: WEBHOOK_SECRET,
-              drop_pending_updates: true,
+              // По умолчанию очередь дропается (защита от replay старых апдейтов
+              // при переустановке вебхука). {"setup_webhook": true, "keep_pending": true}
+              // сохраняет зависшие сообщения — например, после revocation токена,
+              // когда BotFather удаляет вебхук и сообщения копятся в очереди.
+              drop_pending_updates: !update.keep_pending,
             }),
           });
           const out = await res.text();
