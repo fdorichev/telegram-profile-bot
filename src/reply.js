@@ -1,11 +1,25 @@
 /**
  * Формирует текстовые ответы бота из профиля.
+ * HTML-разметка: ответы отправляются с parse_mode: "HTML".
  */
+function clean(s) {
+  return String(s ?? "").replace(/\r\n/g, "\n").trim();
+}
+
+function esc(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function aboutText(p) {
+  return esc(clean(p.about) || "Информация пока не заполнена.");
+}
+
 export const buildReply = {
   about(p) {
-    const name = p.name || "Пользователь";
-    const about = p.about || "Информация пока не заполнена.";
-    return `👤 *${name}*\n\n${about}`;
+    return aboutText(p);
   },
 
   projects(p) {
@@ -13,13 +27,15 @@ export const buildReply = {
     if (!projects.length) {
       return "Проекты пока не добавлены.";
     }
-    let text = "🚀 *Проекты:*\n\n";
+    const lines = ["во чё уже сделал :"];
     for (const pr of projects) {
-      text += `• *${pr.name}* — ${pr.desc || ""}`;
-      if (pr.url) text += `\n  ${pr.url}`;
-      text += "\n";
+      const name = esc(pr.name || "Проект");
+      const desc = clean(pr.desc);
+      lines.push(desc ? `<b>${name}</b> — ${esc(desc)}` : `<b>${name}</b>`);
+      if (pr.url) lines.push(esc(pr.url));
     }
-    return text;
+    if (p.github) lines.push(`весь GitHub — ${esc(p.github)}`);
+    return lines.join("\n");
   },
 
   links(p) {
@@ -28,16 +44,14 @@ export const buildReply = {
     if (!entries.length) {
       return "Ссылки пока не добавлены.";
     }
-    let text = "🔗 *Ссылки:*\n\n";
+    const lines = ["где меня найти :"];
     for (const [key, value] of entries) {
-      text += `• ${key}: ${value}\n`;
+      lines.push(`${esc(key)} — ${esc(value)}`);
     }
-    return text;
+    return lines.join("\n");
   },
 
   short(p) {
-    const name = p.name || "Пользователь";
-    const about = p.about || "Информация пока не заполнена.";
-    return `👤 *${name}*\n\n${about}\n\nНапиши /projects или /links для подробностей.`;
+    return `${aboutText(p)}\n\n/projects — проекты, /links — ссылки`;
   },
 };
