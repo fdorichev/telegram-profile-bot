@@ -13,6 +13,7 @@
 - `/links` — контактные ссылки
 - Быстрые кнопки и команды `/about` `/projects` `/links` отдают тексты из `PROFILE_JSON` с HTML-разметкой
 - Любой текст — ответ ИИ на основе RAG-контекста из KV (`context`) и истории диалога
+- Базовый промпт, стоп-слова, имена и тексты `/start` `/help` вынесены в KV-ключ `cfg` (`bot_cfg.json`), чтобы воркер оставался компактным; код читает их один раз на изолят с короткими фолбэками
 - Голосовые — Whisper → текст → как обычное сообщение
 - Цепочка моделей: `gpt-oss-120b` (Workers AI) → OpenRouter free (nemotron-lightning → nemotron-nano-omni → openrouter/free) → `llama-4-scout` (Workers AI) → заглушка
 
@@ -32,6 +33,7 @@ telegram-profile-bot/
 ├── src/
 │   ├── index.js      # Cloudflare Worker (вебхук Telegram, rate limiting)
 │   ├── reply.js      # формирование ответов (HTML)
+├── bot_cfg.json      # локальный конфиг для KV-ключа cfg (приватный, не в git)
 ├── wrangler.toml     # конфиг Cloudflare Workers
 ├── .env.example      # шаблон переменных окружения
 └── README.md
@@ -119,6 +121,16 @@ echo '{"name":"Имя","about":"О себе","projects":[],"links":{}}' | wrangl
 ```
 
 После изменения нужно перезапустить воркер (`wrangler deploy`).
+
+## Конфиг бота в KV
+
+Промпт, стоп-слова, имена и тексты `/start` и `/help` лежат в KV-ключе `cfg` (локальная копия — `bot_cfg.json`, в git не попадает). Обновить без деплоя кода:
+
+```bash
+wrangler kv key put cfg --path bot_cfg.json --namespace-id <KV_NAMESPACE_ID> --remote
+```
+
+Если ключа нет, воркер работает на коротких фолбэках из `src/index.js`.
 
 ## Безопасность
 
